@@ -1,92 +1,55 @@
 # Lahore PM2.5 Forecasting
 
-An hourly Python pipeline collects PM2.5 measurements from one OpenAQ sensor at ARC, Lahore. It saves two forecasts for the same hour and scores them when the actual reading arrives.
+Lahore’s smog is one reason I wanted to build this project. I wanted to see whether I could use recent air pollution readings to predict what a sensor in Lahore would report a few hours later, then check how close I was once the actual reading came in.
 
-The historical test did not establish a reliable improvement over persistence. The live snapshot below includes one scored pair, which demonstrates scoring and is too small to assess comparative accuracy.
+In my Retail Intelligence project, I worked with a fixed dataset. Here, I wanted to learn how to build a forecasting pipeline that pulls in live data while it’s running. Each scheduled run fetches hourly PM2.5 readings for ARC, Lahore, from OpenAQ. The pipeline uses the latest available readings to make a forecast and scores earlier predictions as their actual readings arrive. Building it also taught me how to handle late readings and catch up after missed runs.
 
-![Terminal output showing two pending forecasts and one scored pair](docs/images/live-results.png)
+![Lahore dashboard showing the latest measurement, two upcoming forecasts, and recent readings](docs/images/dashboard-overview.png)
 
-## Architecture
+## Why I picked this sensor
+
+I wanted measured PM2.5 with enough history to train a model and a live feed I could check regularly. I compared ARC and Barki, both in Lahore. In my initial archive check, ARC had **93.1% hourly coverage** across 90 days, compared with **43.8%** for Barki. ARC also had a fresh reading when I tested the live API.
+
+The ARC archive ended with an apparent 52-hour gap. I checked the same hours through OpenAQ's hourly API and found **all 52 readings**. The full API check gave **95.5% coverage** over 90 days, **100%** over the final 14 days of that check, and a **26-hour** longest gap. That gave me enough history to start while keeping the project focused on one sensor.
+
+## How it works
 
 ```mermaid
 flowchart LR
-    A["OpenAQ collector"] -->|Hourly readings and run logs| B["SQLite"]
+    A["OpenAQ collector"] -->|Readings and run logs| B["SQLite"]
     B -->|Recent readings| C["Forecasts"]
     C -->|Saved predictions| B
-    B -->|Predictions and actual readings| D["Scoring"]
-    D -->|Scored predictions| B
-    B --> E["Results view"]
+    B -->|Predictions and observations| D["Scoring"]
+    D -->|Forecast errors| B
+    B --> E["Streamlit dashboard"]
 ```
 
-Persistence carries forward the latest reading. Ridge estimates the change using the latest three consecutive hourly readings and time of day in Pakistan. When both forecasts are available, the pipeline saves them with the same issue time, input hour, and target hour. The results view compares scored pairs that share the same actual reading.
+I used **persistence** as a baseline: it assumes the latest reading stays the same. **Ridge regression** uses the last three hourly readings and the time of day to estimate how much PM2.5 might change. Both predict the hour ending three hours after the latest input reading. The lead time from when the program actually issues the forecast varies with how late that reading arrives.
 
-## Verified behaviour
+## Things I had to fix
 
-- Eight automated tests passed on Windows. They cover catch-up after a gap, duplicate prevention, API failures, missing credentials, revised readings, backfill batch boundaries, stale forecast inputs, and paired scoring.
-- A deliberate invalid-key test recorded an HTTP 401 in `collector_runs`. The next run succeeded once the key was restored.
-- After a missed run, the collector fetches available observations from the gap. On 20 November at 12:07 a.m. PKT, collector run 13 completed successfully and added nine previously missing readings after the PC came back online. A local database snapshot also contained 17 readings labelled `recovered` across runs.
-- Readings carry a source label. `backfill` marks historical imports, `live` marks recent arrivals, `recovered` marks readings first seen more than three hours after the measurement, and `unknown` marks older rows saved before source tracking was added.
-- The saved Ridge model loaded successfully in Python 3.13.17. Its scaler statistics matched those rebuilt from 1,599 training examples to the precision shown by the parity check.
+| What I ran into | What I changed |
+|---|---|
+| My PC was off during scheduled runs. | I made the collector start from the newest stored hour with an overlap. One catch-up run added **nine missing readings**, and SQLite kept one row per sensor and hour. |
+| A scheduled run couldn't see the API key from my terminal. | I made the task load the saved Windows user variable at launch. I also kept failed requests in the run log so I could see what happened. |
+| A reading could be old or one of the previous hours could be missing. | I skip forecasts when the latest reading is more than two hours old. If an earlier input is missing, I only save the baseline. |
+| The first report compared models scored on different hours. | I added a paired comparison so the models are judged on the same target, issue time, and actual reading. Training and live forecasts now use the same feature-building function. |
 
-## Results
+Eight automated tests passed on my Windows setup. They cover cases such as duplicate prevention, API errors, backfill boundaries, stale inputs, and paired scoring.
 
-### Historical evaluation
+## What I found
 
-The reported run used 1,599 training examples and 402 test examples in chronological order. Five examples were removed at the split so training targets preceded all test inputs. The latest training target was **1 November 2026 at 13:00 UTC**.
+On **402 held-out historical examples**, Ridge's mean absolute error was **45.48 µg/m³**, compared with **47.53 µg/m³** for persistence. The 95% block-bootstrap interval for the error ratio was **0.898–1.011**. It includes 1.0, so this test didn't establish that Ridge reliably improves on the baseline.
 
-| Model | Test MAE |
-|---|---:|
-| Persistence | 47.53 µg/m³ |
-| Ridge v1 | 45.48 µg/m³ |
+In the live example shown below, both models predicted the hour ending at **8:00 a.m. PKT on 20 November 2026**. The sensor recorded **348.3 µg/m³**. Ridge was off by **109.3 µg/m³**, and persistence was off by **56.4 µg/m³**. That hour shows how the system checks its own forecasts. It takes more matched hours to judge live accuracy.
 
-The **95% paired block-bootstrap interval** for the MAE ratio was **0.898–1.011** using 24-hour blocks. Ridge had 4.3% lower average error on this split, with uncertainty that includes parity. A later backfill uses a rolling window and can produce different results.
+![Dashboard showing the actual reading, both forecast errors, and collector status](docs/images/dashboard-scoring.png)
 
-### Live scoring example
+This is an experimental forecast for one low-cost sensor. The readings are useful for exploring the pipeline and should not guide health decisions.
 
-Both forecasts were issued at **12:07 a.m. PKT on 20 November 2026**, about **1 hour 52 minutes** before the target hour ended at **2:00 a.m. PKT**. The actual reading was **276.40 µg/m³**.
+## Documentation
 
-| Model | Prediction | Absolute error |
-|---|---:|---:|
-| Persistence | 260.70 µg/m³ | 15.70 µg/m³ |
-| Ridge v1 | 234.74 µg/m³ | 41.66 µg/m³ |
+- [Run the live pipeline and dashboard](docs/setup.md)
+- [Read the technical analysis](docs/technical_analysis.md)
 
-The same screenshot shows pending pairs for 8:00 and 9:00 a.m. PKT. Their actual readings had yet to be saved at capture time.
-
-## Limitations
-
-- This is an experimental forecast for one low-cost sensor. It should not guide health decisions.
-- Stored PM2.5 readings averaged 70.3 µg/m³ through the training cutoff and 188.8 µg/m³ after it in the 20 November snapshot. The later group overlaps the held-out test period and includes newer observations. The maximum rose from 318.6 to 432.1 µg/m³. These statistics describe all stored readings in each period. The shift in levels may affect live model performance.
-- The target is three hours after the latest input hour. Publication and collection delays shorten the lead time from forecast issue. The example above had a lead time of about two hours.
-- Hourly collection depends on the Windows PC being available. A later run can fetch missed readings, but missed forecasts cannot be issued retroactively. A successful run can skip forecasting when the input is stale or the target already exists.
-
-## Run it on Windows
-
-The commands below were prepared for Command Prompt and Python 3.13. The project's virtual environment was verified on **Python 3.13.17**.
-
-```cmd
-py -3.13 -m venv .venv
-.venv\Scripts\python.exe -m pip install -r requirements.txt
-set "OPENAQ_API_KEY=YOUR_OPENAQ_API_KEY"
-```
-
-Use your own [OpenAQ API key](https://explore.openaq.org/register) and keep it out of Git.
-
-The release includes `ridge_v1.joblib`, trained through the cutoff above. Backfill the local database, run the live pipeline, then display recent forecasts.
-
-```cmd
-.venv\Scripts\python.exe collect_hourly.py --backfill
-run_live.cmd
-.venv\Scripts\python.exe show_results.py
-```
-
-An initial run can save a forecast if the newest reading is at most two hours old. Ridge also needs the two preceding hours. Run the pipeline again after the observation is available to score that forecast.
-
-`train_model.py` can run a new backtest on your local readings. It protects the existing model file from being overwritten.
-
-Run the automated tests without an API key or live database.
-
-```cmd
-.venv\Scripts\python.exe -m unittest -v test_pipeline test_collector_extra
-```
-
-Data source: [ARC, Lahore on OpenAQ](https://explore.openaq.org/locations/6125629), owned by The Urban Unit and provided by AirGradient under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+**Data source:** [ARC, Lahore on OpenAQ](https://explore.openaq.org/locations/6125629), owned by The Urban Unit and provided by AirGradient under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
