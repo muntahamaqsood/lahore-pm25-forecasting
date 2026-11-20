@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.pyc
+air_quality.db*
+*.joblib
+!ridge_v1.joblib
+.env
+.env.*
+logs/
