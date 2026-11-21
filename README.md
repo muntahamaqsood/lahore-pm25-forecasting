@@ -2,7 +2,7 @@
 
 Lahore’s smog is one reason I wanted to build this project. I wanted to see whether I could use recent air pollution readings to predict what a sensor in Lahore would report a few hours later, then check how close I was once the actual reading came in.
 
-In my Retail Intelligence project, I worked with a fixed dataset. Here, I wanted to learn how to build a forecasting pipeline that pulls in live data while it’s running. Each scheduled run fetches hourly PM2.5 readings for ARC, Lahore, from OpenAQ. The pipeline uses the latest available readings to make a forecast and scores earlier predictions as their actual readings arrive. Building it also taught me how to handle late readings and catch up after missed runs.
+In my Retail Intelligence project, I worked with a fixed dataset. Here, I built a pipeline that fetches hourly PM2.5 readings for ARC, Lahore, from OpenAQ on a schedule. It makes predictions from the latest available measurements and scores earlier predictions when their actual readings arrive. That meant learning to handle late data and catch up after missed runs.
 
 ![Lahore dashboard showing the latest measurement, two upcoming forecasts, and recent readings](docs/images/dashboard-overview.png)
 
@@ -41,7 +41,9 @@ Eight automated tests passed on my Windows setup. They cover cases such as dupli
 
 On **402 held-out historical examples**, Ridge's mean absolute error was **45.48 µg/m³**, compared with **47.53 µg/m³** for persistence. The 95% block-bootstrap interval for the error ratio was **0.898–1.011**. It includes 1.0, so this test didn't establish that Ridge reliably improves on the baseline.
 
-In the live example shown below, both models predicted the hour ending at **8:00 a.m. PKT on 20 November 2026**. The sensor recorded **348.3 µg/m³**. Ridge was off by **109.3 µg/m³**, and persistence was off by **56.4 µg/m³**. That hour shows how the system checks its own forecasts. It takes more matched hours to judge live accuracy.
+In the live example shown below, both models predicted the hour ending at **8:00 a.m. PKT on 20 November 2026**. The sensor recorded **348.3 µg/m³**. Ridge was off by **109.3 µg/m³**, and persistence was off by **56.4 µg/m³**. The baseline was closer on both scored live pairs in this snapshot (n = 2). Its mean absolute error was **36.05 µg/m³**, compared with **75.46 µg/m³** for Ridge. Two pairs are too few to judge live accuracy.
+
+In the stored-reading snapshot shown in the [technical analysis](docs/technical_analysis.md), average PM2.5 rose from **70.3 µg/m³** through the last training target at **13:00 UTC on 1 November 2026** to **188.8 µg/m³** afterward. The later group includes test-period and newer readings. That shift is worth watching as more live forecasts are scored.
 
 ![Dashboard showing the actual reading, both forecast errors, and collector status](docs/images/dashboard-scoring.png)
 

@@ -50,6 +50,8 @@ Open the local URL printed in the terminal if your browser doesn't open automati
 
 The eight tests use temporary SQLite databases and simulated inputs. They run without OpenAQ credentials or a live database.
 
+To check the included model against the original training inputs, run `check_model_parity.py` with the project environment and the original database snapshot. A fresh rolling backfill can contain different hours or revisions and produce different statistics.
+
 ## 5. Keep it running hourly
 
 I used Windows Task Scheduler on my PC to run collection, forecasting, and scoring once an hour. The scheduled process needs access to the API key, the project folder, and the same Python environment as the model. My task reads the key from a Windows user environment variable when it starts. A later run can recover measurements after the PC has been off. Forecasts that would have been made during that downtime are unavailable.

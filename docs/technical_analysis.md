@@ -21,7 +21,13 @@ I also checked what actually landed in SQLite. The rolling window ending at the 
 
 I treat each reading as an hourly observation identified by sensor and the end of its measurement hour in UTC. I read the average from the hourly response and skip missing, negative, or non-finite values. The database key prevents duplicate rows. If OpenAQ changes a value, I retain the first stored value alongside the latest one.
 
-My first collector always looked back 24 hours. That was easy to test, but it could leave holes after longer downtime. I changed normal collection to start six hours before the latest stored hour. Windows can fetch the missed observations when the collector comes back online. In one real catch-up, **run 13 added nine readings**. Separately, one database snapshot showed **17 `recovered` readings** across runs. Those numbers answer different questions.
+My first collector always looked back 24 hours. That was easy to test, but it could leave holes after longer downtime. I changed normal collection to start six hours before the latest stored hour. Windows can fetch the missed observations when the collector comes back online. In one real catch-up, **run 13 added nine readings**. The local run log showed:
+
+| Run | Started (UTC) | Status | New rows |
+|---:|---|---|---:|
+| 13 | 19 November 2026, 19:07:15 | `ok` | 9 |
+
+Separately, one database snapshot showed **17 `recovered` readings** across runs. Those numbers answer different questions.
 
 The backfill uses weekly requests with a one-hour overlap so the request boundaries don't drop a reading. Rows first saved in backfill are labelled `backfill`. During normal collection, new rows first seen within three hours are labelled `live`, and later ones are labelled `recovered`. Existing rows without a recorded source use `unknown`. First fetch time records when my collector saw a reading. OpenAQ may have published it earlier.
 
@@ -65,7 +71,7 @@ Values are in µg/m³. Across these two matched hours, the report showed **36.05
 
 The dashboard reads SQLite in read-only mode. I put the latest measured value and the upcoming forecasts at the top. The chart breaks the measured line across missing hours, so a gap doesn't look like a continuous trend. The scoring view shows the actual reading and how far off each prediction was. Collector details sit in an expandable panel for readers who want to inspect the pipeline.
 
-In the dashboard-era database check, stored readings averaged **70.3 µg/m³** through the training cutoff and **188.8 µg/m³** afterward. The corresponding maxima were **318.6** and **432.1 µg/m³**. The later group overlaps the held-out test period and includes newer observations. These values describe the two stored periods. They show a level shift, but they do not establish why Ridge underpredicted the early live hours.
+In the dashboard-era database check, stored readings averaged **70.3 µg/m³** through the last training target at **13:00 UTC on 1 November 2026** and **188.8 µg/m³** afterward. The corresponding maxima were **318.6** and **432.1 µg/m³**. The later group overlaps the held-out test period and includes newer observations. These values describe the two stored periods. They show a level shift, but they do not establish why Ridge underpredicted the early live hours.
 
 The system covers one low-cost sensor, and observation delays affect the actual forecast lead time. Collection also depends on the Windows PC being available. I can recover available measurements after downtime, but I cannot issue past forecasts retroactively. The dashboard is experimental and should not guide health decisions.
 
