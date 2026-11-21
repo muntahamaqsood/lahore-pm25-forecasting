@@ -1,78 +1,105 @@
 # Lahore PM2.5 Forecasting — Technical analysis
 
-This is where I explain the choices behind the live pipeline, what broke while I was building it, and what I can conclude from the results.
+I built this project to see how a forecast holds up when the readings it depends on arrive late or go missing. I started by checking how much data I could actually get from OpenAQ. Once the pipeline was running, I used a simple baseline to check whether Ridge was making better predictions.
 
-## Sensor selection and coverage
+## Choosing a sensor
 
-I use OpenAQ location **6125629** and PM2.5 sensor **14599816** at ARC, Lahore. I wanted a single sensor with both enough history to test a forecast and a recent measurement arriving through the API. Comparing coverage upfront also helped me avoid building the pipeline around whichever source returned a single good reading first.
+I compared ARC and Barki in Lahore. I wanted enough hourly history to train and test a model, and I also wanted to see a recent reading come through the API before I committed to a sensor. I chose ARC, OpenAQ location `6125629` and PM2.5 sensor `14599816`.
 
-| Check | Result |
+| What I checked | What I found |
 |---|---|
-| ARC initial archive coverage | 2,011 / 2,160 hours (93.1%) |
-| Barki initial archive coverage | 947 / 2,160 hours (43.8%) |
-| ARC missing end-of-archive block | All 52 hours found through the hourly API |
-| ARC complete 90-day hourly API check | 2,063 / 2,160 hours (95.5%) |
-| ARC final 14 days in that API window | 336 / 336 hours |
-| ARC longest gap in that API window | 26 hours |
+| ARC coverage in the initial 90-day archive check | 2,011 of 2,160 hours (93.1%) |
+| Barki coverage in the same archive check | 947 of 2,160 hours (43.8%) |
+| Apparent 52-hour gap at the end of the ARC archive | All 52 readings were available through the hourly API |
+| ARC coverage in the 90-day hourly API check | 2,063 of 2,160 hours (95.5%) |
+| ARC coverage in the last 14 days of that API check | 336 of 336 hours (100%) |
+| Longest gap in that API check | 26 hours |
 
-I also checked what actually landed in SQLite. The rolling window ending at the newest stored hour had 2,065 of 2,160 hours (95.6%) and the same 26-hour longest gap. Its window ends at a different hour from the API feasibility check, so the counts need not be identical.
+I checked the readings in SQLite separately. The 90-day window ending at the newest stored hour contained 2,065 of 2,160 hours (95.6%), with a longest gap of 26 hours. That check used a different end time from the API check.
 
-## Collection and recovery
+## Collecting readings and catching up
 
-I treat each reading as an hourly observation identified by sensor and the end of its measurement hour in UTC. I read the average from the hourly response and skip missing, negative, or non-finite values. The database key prevents duplicate rows. If OpenAQ changes a value, I retain the first stored value alongside the latest one.
+Each reading is identified by the sensor and the UTC time when its measurement hour ended. I store the hourly average OpenAQ provides and skip missing, negative, or non-finite values. SQLite keeps one row per sensor and hour. If OpenAQ revises a reading, I update the stored value and keep a copy of the first value I saw.
 
-My first collector always looked back 24 hours. That was easy to test, but it could leave holes after longer downtime. I changed normal collection to start six hours before the latest stored hour. Windows can fetch the missed observations when the collector comes back online. In one real catch-up, **run 13 added nine readings**. The local run log showed:
+My first collector always looked back 24 hours. That worked while the PC was running regularly, but a longer break could leave a gap. I changed the collector to start six hours before the newest stored reading. When the job starts again, it can fetch available readings from the hours it missed. The overlap also gives it a chance to pick up late readings and revisions.
+
+One catch-up run added nine readings:
 
 | Run | Started (UTC) | Status | New rows |
 |---:|---|---|---:|
 | 13 | 19 November 2026, 19:07:15 | `ok` | 9 |
 
-Separately, one database snapshot showed **17 `recovered` readings** across runs. Those numbers answer different questions.
+The `9` is the number of new rows added by that run. A separate database snapshot showed 17 rows labelled `recovered` across all runs at the time.
 
-The backfill uses weekly requests with a one-hour overlap so the request boundaries don't drop a reading. Rows first saved in backfill are labelled `backfill`. During normal collection, new rows first seen within three hours are labelled `live`, and later ones are labelled `recovered`. Existing rows without a recorded source use `unknown`. First fetch time records when my collector saw a reading. OpenAQ may have published it earlier.
+For the historical backfill, I fetch data in weekly chunks with a one-hour overlap. A regression test checks that the collector keeps every hour at the batch boundaries.
 
-| Table | What I keep there |
+I use these labels to track how readings entered the database:
+
+| Label | Meaning |
 |---|---|
-| `hourly_readings` | Measurement time, PM2.5, first recorded value, source, and first fetch time |
-| `collector_runs` | Run timing, status, errors, and counts of fetched, inserted, or revised rows |
-| `forecasts` | Model name, issue and target times, input hour and value, prediction, and scored actual |
+| `backfill` | The reading was first saved during a historical import. |
+| `live` | A normal run first saw the reading within three hours of the measurement hour ending. |
+| `recovered` | A normal run first saw the reading more than three hours after the measurement hour ended. |
+| `unknown` | The row was saved before I added source tracking. |
 
-When Task Scheduler first ran the script, it could find Python and the database but couldn't see the API key I had set in my terminal. I changed its action to read the key from my Windows user environment at launch. I also used an intentionally invalid key to check that a failed request was logged and a subsequent valid run succeeded.
+The first-fetch timestamp tells me when my collector saw a reading. OpenAQ may have published it earlier.
 
-## Forecast design
+| SQLite table | What it stores |
+|---|---|
+| `hourly_readings` | Measurement time, PM2.5, first recorded value, source label, and first-fetch time |
+| `collector_runs` | Run times, status, errors, and counts of fetched, inserted, or revised rows |
+| `forecasts` | Model, issue time, input hour and value, target hour, prediction, and actual reading once scored |
 
-I use the concentration three hours after the latest input hour as the target. Persistence carries the latest reading forward. Ridge sees the latest reading, the readings one and two hours earlier, and sine and cosine features for the input hour in Pakistan time. It estimates the **change** in concentration, which I add to the latest reading to get the forecast.
+For hourly runs, I set up Windows Task Scheduler to load the API key from a Windows user environment variable. That lets the task run with the key even when my terminal is closed. I also tried an invalid key to check that the collector logged the failed request. A subsequent run succeeded after I restored the key.
 
-Training and live forecasting call the same feature builder. For historical evaluation, I skip examples with a missing input or target. For live forecasts, I skip an input more than two hours old. If the latest reading is fresh and an earlier input is missing, the pipeline can save persistence alone. Each predicted hour keeps the original forecast rather than replacing it on a rerun.
+## How the forecasts work
 
-I trained Ridge with fixed regularisation (`alpha=1.0`) and used a chronological split. The model trained on **1,599 examples** and tested on **402**. I dropped **five** examples near the boundary so their target readings wouldn't overlap with the hours feeding the test inputs. The last training target was **1 November 2026 at 13:00 UTC**. The parity check rebuilt the 1,599 examples and matched the saved scaler's feature statistics to the precision shown.
+Both forecasts target the hour ending three hours after the latest input hour. For example, if the latest available reading is for 4:00 p.m., the target is 7:00 p.m. If the job gets that reading and issues the forecast at 4:16 p.m., the forecast gives 2 hours and 44 minutes of lead time.
 
-## Historical evaluation
+- **Persistence** uses the latest reading as its guess for the target hour. I use it as the simple baseline.
+- **Ridge v1** uses the latest reading, the readings from one and two hours earlier, and sine and cosine features for the input hour in Pakistan time. It predicts how much PM2.5 will change. I add that change to the latest reading to get the forecast.
 
-| Model | Mean absolute error |
+Training and live forecasting use the same function to build the model inputs. In the historical test, I skip examples with a missing input or target reading. In a live run, I skip forecasting if the newest reading is more than two hours old. If the newest reading is fresh but one of the earlier readings is missing, the pipeline can still save persistence. Rerunning the job keeps the original forecast for a target that's already saved.
+
+I used a chronological split and fixed Ridge's regularisation setting at `alpha=1.0`. There were 1,599 training examples and 402 test examples. I removed five examples at the split so the last training target came before the earliest reading used as a test input. The last training target was 1 November 2026 at 13:00 UTC.
+
+After sharing the feature-building code between training and live forecasting, I ran `check_model_parity.py` against the original data. It rebuilt all 1,599 training examples, and the feature means and scales matched those in the saved model to the precision printed by the check.
+
+## Historical results
+
+Mean absolute error (MAE) is the average distance between a forecast and the actual reading. Lower is better.
+
+| Model | MAE on 402 test examples |
 |---|---:|
 | Persistence | 47.53 µg/m³ |
 | Ridge v1 | 45.48 µg/m³ |
 
-Ridge had 4.3% lower mean absolute error on this test. I resampled **24-hour blocks of paired errors** to account for neighbouring hours being related. The 95% interval for the Ridge-to-persistence MAE ratio was **0.898–1.011**, which includes equal performance. A new training run on a rolling backfill can produce different results.
+Ridge's error was 4.3% lower on this split. I resampled 24-hour blocks of paired errors because errors in neighbouring hours can be related. The 95% block-bootstrap interval for the Ridge-to-persistence MAE ratio was 0.898–1.011. A ratio of 1.0 means equal average error, and the interval includes it. This test leaves it unclear whether Ridge reliably improves on persistence.
 
-## Live scoring and what it showed
+The figures come from the original historical test. A fresh rolling backfill can contain different hours or revised readings, so a new test can give different results.
 
-I save both forecasts with the same issue time and target when both are available. A later scorer joins them to the matching measurement and saves the actual value. My first summary showed averages for different sets of hours, which made them easy to misread. The paired report now requires the same sensor, input hour, issue time, target, and scored actual.
+## Live scoring
 
-| Target hour ending (PKT) | Actual | Persistence absolute error | Ridge absolute error |
+When both forecasts are available, I save them with the same issue time, input hour, and target hour. Once the target reading arrives, the scorer finds the matching observation and saves it with the forecast.
+
+My first report averaged every scored forecast for each model. The two models could have scores for different hours, so those averages were easy to misread. I added a paired report that compares forecasts only when they share the sensor, input hour, issue time, target hour, and scored observation.
+
+This snapshot shows the first two matched hours I documented on **20 November 2026**. All values are in µg/m³.
+
+| Target hour ending (Pakistan time) | Actual reading | Persistence error | Ridge v1 error |
 |---|---:|---:|---:|
-| 20 November, 2:00 a.m. | 276.40 | 15.70 | 41.66 |
-| 20 November, 8:00 a.m. | 348.30 | 56.40 | 109.25 |
+| 2:00 a.m. | 276.40 | 15.70 | 41.66 |
+| 8:00 a.m. | 348.30 | 56.40 | 109.25 |
+| **MAE across these two hours** | | **36.05** | **75.46** |
 
-Values are in µg/m³. Across these two matched hours, the report showed **36.05** MAE for persistence and **75.46** for Ridge. That is an early snapshot. The paired sample is too small to estimate how either model will perform over a wider range of conditions.
+Persistence was closer on both hours. Two matched hours are enough to show how scoring works, and I’d need more to judge how the models perform across different conditions.
 
 ## Dashboard and limitations
 
-The dashboard reads SQLite in read-only mode. I put the latest measured value and the upcoming forecasts at the top. The chart breaks the measured line across missing hours, so a gap doesn't look like a continuous trend. The scoring view shows the actual reading and how far off each prediction was. Collector details sit in an expandable panel for readers who want to inspect the pipeline.
+I put the latest measurement and the upcoming forecasts at the top of the dashboard. The chart breaks the measured line when an hour is missing. Below it, the scoring section shows an earlier hour with an actual reading and the error for each forecast. The collector panel shows when collection last succeeded and whether recent readings have gaps. The dashboard reads SQLite in read-only mode.
 
-In the dashboard-era database check, stored readings averaged **70.3 µg/m³** through the last training target at **13:00 UTC on 1 November 2026** and **188.8 µg/m³** afterward. The corresponding maxima were **318.6** and **432.1 µg/m³**. The later group overlaps the held-out test period and includes newer observations. These values describe the two stored periods. They show a level shift, but they do not establish why Ridge underpredicted the early live hours.
+In one database snapshot, PM2.5 readings averaged 70.3 µg/m³ in the earlier period and 188.8 µg/m³ in the later period. The highest readings were 318.6 and 432.1 µg/m³, respectively. The later period includes hours from the historical test and newer readings. Ridge predicted too low in both early live examples. I’d need more scored forecasts to see whether that pattern holds.
 
-The system covers one low-cost sensor, and observation delays affect the actual forecast lead time. Collection also depends on the Windows PC being available. I can recover available measurements after downtime, but I cannot issue past forecasts retroactively. The dashboard is experimental and should not guide health decisions.
+The project covers one low-cost sensor in Lahore. Forecast lead time depends on when the sensor's reading becomes available and when the collector picks it up. If my PC is off, a later run can recover available measurements. Any forecasts missed during that time stay missing. This is an experimental dashboard and should not guide health decisions.
 
 [Back to the project overview](../README.md) · [Run locally](setup.md)
