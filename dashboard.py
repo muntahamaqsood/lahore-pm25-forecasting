@@ -1,16 +1,25 @@
-"""Read-only dashboard for the Lahore PM2.5 forecasting project."""
+"""Read-only dashboard for the Lahore PM2.5 forecasting project.
+
+Reads air_quality.db (never writes). Layout:
+  1. Latest collected reading and the newest forecast, with how it was made.
+  2. Chart: measured line plus every recent forecast drawn at its target hour.
+  3. Scoreboard and a forecast table: made at, target hour, prediction, actual, error, status.
+  4. Pipeline health: how many hours actually had a run and a forecast.
+"""
 import sqlite3
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import altair as alt
+import pandas as pd
 import streamlit as st
 
 DATABASE = Path(__file__).resolve().with_name("air_quality.db")
 SENSOR = 14599816
 PKT = timezone(timedelta(hours=5))
 HOUR = timedelta(hours=1)
+LEDGER_ROWS = 12
 
 st.set_page_config(page_title="Lahore Air Monitor", page_icon="🌫️", layout="wide")
 st.markdown("""
@@ -37,90 +46,148 @@ def value(number):
     return f"{number:.1f} µg/m³"
 
 
+PAIR_JOIN = """
+    FROM forecasts p
+    JOIN forecasts r
+      ON p.sensor_id = r.sensor_id
+     AND p.target_hour_utc = r.target_hour_utc
+     AND p.input_hour_utc = r.input_hour_utc
+    WHERE p.sensor_id = ? AND p.model = 'persistence' AND r.model = 'ridge_v1'
+"""
+
+
 @st.cache_data(ttl=60, show_spinner=False)
-def load_data(path):
+def load_data(uri):
     now = datetime.now(timezone.utc)
-    with closing(sqlite3.connect(path + "?mode=ro", uri=True)) as db:
+    day_ago = (now - timedelta(hours=24)).isoformat()
+    with closing(sqlite3.connect(uri + "?mode=ro", uri=True)) as db:
         db.row_factory = sqlite3.Row
-        readings = db.execute("""
-            SELECT hour_end_utc, pm25_ug_m3
-            FROM hourly_readings WHERE sensor_id = ?
-            ORDER BY hour_end_utc DESC LIMIT 168
-        """, (SENSOR,)).fetchall()
         tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master")}
-        pairs = []
+        readings = db.execute("""
+            SELECT hour_end_utc, pm25_ug_m3 FROM hourly_readings
+            WHERE sensor_id = ? ORDER BY hour_end_utc DESC LIMIT 168
+        """, (SENSOR,)).fetchall()
+
+        ledger, summary = [], (0, None, None)
         if "forecasts" in tables:
-            pairs = db.execute("""
-                SELECT p.issued_at_utc, p.target_hour_utc,
+            ledger = db.execute("""
+                SELECT p.target_hour_utc AS target, p.input_hour_utc AS input_hour,
+                       r.issued_at_utc AS issued,
                        p.predicted_pm25 AS baseline, r.predicted_pm25 AS ridge,
-                       CASE WHEN p.actual_pm25 = r.actual_pm25 THEN p.actual_pm25 END AS actual
-                FROM forecasts p
-                JOIN forecasts r
-                  ON p.sensor_id = r.sensor_id
-                 AND p.target_hour_utc = r.target_hour_utc
-                 AND p.input_hour_utc = r.input_hour_utc
-                 AND p.issued_at_utc = r.issued_at_utc
-                WHERE p.sensor_id = ? AND p.model = 'persistence' AND r.model = 'ridge_v1'
-                  AND (p.actual_pm25 IS NULL OR r.actual_pm25 IS NULL
-                       OR p.actual_pm25 = r.actual_pm25)
-                ORDER BY p.target_hour_utc DESC LIMIT 48
-            """, (SENSOR,)).fetchall()
-        last_ok, ok, failed = None, 0, 0
+                       p.actual_pm25 AS p_actual, r.actual_pm25 AS r_actual,
+                       (SELECT h.pm25_ug_m3 FROM hourly_readings h
+                         WHERE h.sensor_id = p.sensor_id
+                           AND h.hour_end_utc = p.target_hour_utc) AS observed
+            """ + PAIR_JOIN + " ORDER BY p.target_hour_utc DESC LIMIT 48",
+                (SENSOR,)).fetchall()
+            summary = tuple(db.execute("""
+                SELECT COUNT(*) AS pairs,
+                       AVG(ABS(r.predicted_pm25 - r.actual_pm25)) AS ridge_mae,
+                       AVG(ABS(p.predicted_pm25 - p.actual_pm25)) AS baseline_mae
+            """ + PAIR_JOIN + " AND p.actual_pm25 IS NOT NULL"
+                " AND p.actual_pm25 = r.actual_pm25", (SENSOR,)).fetchone())
+
+        health = {"last_ok": None, "run_hours": 0, "failed": 0, "incomplete": 0}
         if "collector_runs" in tables:
-            last_ok = db.execute("""
-                SELECT MAX(finished_utc) FROM collector_runs WHERE status = 'ok'
-            """).fetchone()[0]
-            ok, failed = db.execute("""
-                SELECT COUNT(CASE WHEN status = 'ok' THEN 1 END),
-                       COUNT(CASE WHEN status = 'failed' THEN 1 END)
-                FROM collector_runs WHERE julianday(started_utc) >= julianday(?)
-            """, ((now - timedelta(hours=24)).isoformat(),)).fetchone()
-        recovered = db.execute("""
-            SELECT COUNT(*) FROM hourly_readings
-            WHERE sensor_id = ? AND source = 'recovered'
-        """, (SENSOR,)).fetchone()[0]
-    return [dict(row) for row in readings], [dict(row) for row in pairs], (last_ok, ok, failed, recovered)
+            health["last_ok"] = db.execute(
+                "SELECT MAX(finished_utc) FROM collector_runs WHERE status = 'ok'"
+            ).fetchone()[0]
+            health["run_hours"] = db.execute("""
+                SELECT COUNT(DISTINCT substr(started_utc, 1, 13)) FROM collector_runs
+                WHERE status = 'ok' AND julianday(started_utc) >= julianday(?)
+            """, (day_ago,)).fetchone()[0]
+            health["failed"] = db.execute("""
+                SELECT COUNT(*) FROM collector_runs
+                WHERE status = 'failed' AND julianday(started_utc) >= julianday(?)
+            """, (day_ago,)).fetchone()[0]
+            health["incomplete"] = db.execute("""
+                SELECT COUNT(*) FROM collector_runs
+                WHERE status = 'running' AND julianday(started_utc) < julianday(?)
+            """, ((now - timedelta(minutes=30)).isoformat(),)).fetchone()[0]
+        health["recovered"] = db.execute(
+            "SELECT COUNT(*) FROM hourly_readings WHERE sensor_id = ? AND source = 'recovered'",
+            (SENSOR,)).fetchone()[0]
+
+    rows = []
+    for row in ledger:
+        item = dict(row)
+        same = item["p_actual"] is not None and item["p_actual"] == item["r_actual"]
+        item["actual"] = item["p_actual"] if same else None
+        rows.append(item)
+    return [dict(r) for r in readings], rows, summary, health
 
 
-def chart(readings, forecast):
-    data = []
-    previous = None
-    segment = 0
-    for row in reversed(readings[:48]):
+def chart(readings, ledger):
+    data, previous, segment = [], None, 0
+    recent = list(reversed(readings[:48]))
+    for row in recent:
         hour = parse(row["hour_end_utc"])
         if previous is not None and hour - previous > HOUR:
             segment += 1
-        data.append({
-            "hour": hour.astimezone(PKT).replace(tzinfo=None).isoformat(),
-            "pm25": row["pm25_ug_m3"],
-            "series": "Measured",
-            "segment": segment,
-        })
+        data.append({"hour": hour.astimezone(PKT).replace(tzinfo=None).isoformat(),
+                     "pm25": row["pm25_ug_m3"], "series": "Measured",
+                     "segment": segment, "made": ""})
         previous = hour
-    if forecast and parse(forecast["target_hour_utc"]) > parse(readings[0]["hour_end_utc"]):
-        target = parse(forecast["target_hour_utc"]).astimezone(PKT).replace(tzinfo=None).isoformat()
-        for label, key in (("Ridge forecast", "ridge"), ("Simple baseline", "baseline")):
-            data.append({"hour": target, "pm25": forecast[key], "series": label, "segment": 0})
+    first_hour = parse(recent[0]["hour_end_utc"])
+    for item in ledger:
+        target = parse(item["target"])
+        if target < first_hour:
+            continue
+        stamp = target.astimezone(PKT).replace(tzinfo=None).isoformat()
+        made = "made " + local_time(item["issued"])
+        data.append({"hour": stamp, "pm25": item["ridge"], "series": "Ridge forecast",
+                     "segment": 0, "made": made})
+        data.append({"hour": stamp, "pm25": item["baseline"], "series": "Simple baseline",
+                     "segment": 0, "made": made})
 
     base = alt.Chart(alt.Data(values=data)).encode(
-        x=alt.X("hour:T", title="Pakistan time"),
+        x=alt.X("hour:T", title="Pakistan time (hour ending)"),
         y=alt.Y("pm25:Q", title="PM2.5 (µg/m³)"),
         color=alt.Color(
             "series:N", title=None,
             scale=alt.Scale(domain=["Measured", "Ridge forecast", "Simple baseline"],
-                            range=["#208a7c", "#7160c7", "#cc722d"]),
-        ),
-        tooltip=[alt.Tooltip("hour:T", title="Pakistan time", format="%d %b, %I:%M %p"),
+                            range=["#208a7c", "#7160c7", "#cc722d"])),
+        tooltip=[alt.Tooltip("hour:T", title="Target hour", format="%d %b, %I:%M %p"),
                  alt.Tooltip("series:N", title="Type"),
-                 alt.Tooltip("pm25:Q", title="PM2.5 (µg/m³)", format=".1f")],
-    )
+                 alt.Tooltip("pm25:Q", title="PM2.5 (µg/m³)", format=".1f"),
+                 alt.Tooltip("made:N", title="Forecast")])
     line = base.transform_filter("datum.series === 'Measured'").mark_line(
-        strokeWidth=3, point=True
-    ).encode(detail="segment:N")
+        strokeWidth=3, point=True).encode(detail="segment:N")
     points = base.transform_filter("datum.series !== 'Measured'").mark_point(
-        size=115, filled=True
-    )
-    st.altair_chart((line + points).properties(height=295), width="stretch")
+        size=70, filled=True, opacity=0.75)
+    st.altair_chart((line + points).properties(height=300), width="stretch")
+
+
+def status_of(item, now):
+    target = parse(item["target"])
+    if item["actual"] is not None:
+        return "Scored"
+    if item["observed"] is not None:
+        return "Reading available · awaiting scoring"
+    if target > now:
+        return "Waiting for the target hour"
+    if now - target > timedelta(hours=3):
+        return "Reading missing"
+    return "Waiting for the target reading to be collected"
+
+
+def ledger_table(ledger, now):
+    rows = []
+    for item in ledger[:LEDGER_ROWS]:
+        actual = item["actual"]
+        measured = actual if actual is not None else item["observed"]
+        rows.append({
+            "Target hour (ending)": local_time(item["target"]),
+            "Made at": local_time(item["issued"]),
+            "From reading": local_time(item["input_hour"]),
+            "Ridge": f"{item['ridge']:.1f}",
+            "Baseline": f"{item['baseline']:.1f}",
+            "Actual": "—" if measured is None else f"{measured:.1f}",
+            "Ridge error": "—" if actual is None else f"{abs(item['ridge'] - actual):.1f}",
+            "Baseline error": "—" if actual is None else f"{abs(item['baseline'] - actual):.1f}",
+            "Status": status_of(item, now),
+        })
+    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
 
 
 def main():
@@ -128,7 +195,8 @@ def main():
     with header:
         st.markdown('<div class="eyebrow">ARC SENSOR · LAHORE, PAKISTAN</div>', unsafe_allow_html=True)
         st.title("🌫️ Lahore Air Monitor")
-        st.caption("Recent fine-particle readings and forecasts for one station. All times are PKT.")
+        st.caption("Fine-particle (PM2.5) readings and forecasts for one station. All times are PKT, "
+                   "and an hour is named by the time it ends.")
     with action:
         if st.button("Refresh data", width="stretch"):
             load_data.clear()
@@ -137,7 +205,7 @@ def main():
         st.info("No database yet. Place this file beside air_quality.db, or run your collector first.")
         return
     try:
-        readings, pairs, health = load_data(DATABASE.as_uri())
+        readings, ledger, summary, health = load_data(DATABASE.as_uri())
     except sqlite3.Error as error:
         st.error(f"The database could not be read. Check that collection has run. ({error})")
         return
@@ -148,46 +216,80 @@ def main():
     now = datetime.now(timezone.utc)
     latest = readings[0]
     age = max(0, (now - parse(latest["hour_end_utc"])).total_seconds() / 3600)
-    future = next((row for row in pairs if parse(row["target_hour_utc"]) > now), None)
+    upcoming = next((row for row in ledger if parse(row["target"]) > now), None)
+
+    displayed = upcoming or next(iter(ledger), None)
+    if displayed:
+        target = local_time(displayed["target"])
+        issued = local_time(displayed["issued"])
+        input_hour = local_time(displayed["input_hour"])
+        heading = "Upcoming forecast" if upcoming else "Last saved forecast"
+        st.info(
+            f"**{heading} for the hour ending {target} PKT.** "
+            f"Made {issued} PKT using the reading for the hour ending {input_hour} PKT. "
+            f"Find **{target}** in Recent paired forecasts to see its status and errors."
+        )
+    else:
+        st.info("No paired forecast has been saved yet. The Air Quality Collector job "
+                "targets the hour ending three hours after the input reading.")
+
+    st.caption("The hourly Air Quality Collector job checks for new readings. "
+               "It can score a forecast after it collects the matching target reading. "
+               "Refresh data reloads saved results.")
+
     first, second, third = st.columns(3)
-    first.metric("Latest measured PM2.5", value(latest["pm25_ug_m3"]))
+    first.metric("Latest collected reading", value(latest["pm25_ug_m3"]))
     first.caption(f"Hour ending {local_time(latest['hour_end_utc'])} · {age:.1f} hours ago")
-    second.metric("Ridge forecast", value(future["ridge"]) if future else "—")
-    third.metric("Simple baseline", value(future["baseline"]) if future else "—")
-    if future:
-        second.caption(f"For {local_time(future['target_hour_utc'])}")
-        third.caption("Assumes the input reading stays the same")
+    second.metric("Ridge forecast", value(displayed["ridge"]) if displayed else "—")
+    third.metric("Simple baseline", value(displayed["baseline"]) if displayed else "—")
+    if displayed:
+        second.caption(f"For the hour ending {target} PKT.")
+        third.caption(f"For the hour ending {target} PKT.")
+        if not upcoming:
+            second.caption(status_of(displayed, now))
     else:
-        second.caption("No upcoming paired forecast saved")
+        second.caption("No paired forecast saved yet.")
     if age > 2:
-        st.info("The latest measurement is over two hours old. Check the collector for a newer reading.")
+        st.warning("The latest reading is over two hours old. "
+                   "A fresh reading is needed to make a new forecast.")
 
-    st.subheader("Recent readings")
-    chart(readings, future)
-    st.caption("PM2.5 measures fine particles in the air. A higher number means more particles per cubic metre.")
+    st.subheader("Recent readings and forecasts")
+    chart(readings, ledger)
+    st.caption("Each dot is a forecast drawn at the hour it was predicting, so you can compare it "
+               "with the measured line. Gaps in the line are missing readings.")
 
-    st.subheader("How close were the forecasts?")
-    scored = next((row for row in pairs if row["actual"] is not None), None)
-    if scored:
-        st.caption(f"Latest scored pair · {local_time(scored['target_hour_utc'])} · "
-                   f"Issued {local_time(scored['issued_at_utc'])}")
-        actual, ridge, baseline = st.columns(3)
-        actual.metric("Actual reading", value(scored["actual"]))
-        ridge.metric("Ridge was off by", value(abs(scored["ridge"] - scored["actual"])))
-        baseline.metric("Baseline was off by", value(abs(scored["baseline"] - scored["actual"])))
+    st.subheader("How close have the forecasts been?")
+    pairs, ridge_mae, base_mae = summary
+    a, b, c = st.columns(3)
+    a.metric("Forecast pairs checked", f"{pairs}")
+    b.metric("Ridge average error", value(ridge_mae) if pairs else "—")
+    c.metric("Baseline average error", value(base_mae) if pairs else "—")
+    if pairs:
+        pair_label = "pair" if pairs == 1 else "pairs"
+        st.caption(f"Results so far, based on {pairs} scored forecast {pair_label}.")
+    if ledger:
+        st.markdown("**Recent paired forecasts**")
+        ledger_table(ledger, now)
+        st.caption("Error = how far the forecast was from the actual reading, in µg/m³. Both models are "
+                   "compared with the same reading. This table shows hours with both a Ridge and a baseline forecast.")
     else:
-        st.caption("The first pair will be scored when its actual measurement is saved.")
-    if future:
-        st.caption(f"Upcoming forecast issued {local_time(future['issued_at_utc'])}. "
-                   "Its score will be available after the measurement arrives.")
+        st.caption("No forecasts saved yet.")
 
-    with st.expander("Collector status"):
-        last_ok, ok, failed, recovered = health
+    st.subheader("Is the pipeline keeping up?")
+    covered = len({row["target"] for row in ledger
+                   if now - timedelta(hours=24) < parse(row["target"]) <= now})
+    x, y, z = st.columns(3)
+    x.metric("Hours with a successful run (last 24 h)", f"{health['run_hours']} of 24")
+    y.metric("Target hours with both forecasts (last 24 h)", f"{covered} of 24")
+    z.metric("Unfinished runs", f"{health['incomplete']}")
+    z.caption("A run that started but never finished, for example if the PC shut down.")
+    with st.expander("Collector details"):
+        last_ok = health["last_ok"]
         st.write(f"Last successful run: {local_time(last_ok) if last_ok else 'Unavailable'}")
-        st.write(f"Runs in the last 24 hours: {ok} successful, {failed} failed")
-        st.write(f"Readings labelled recovered: {recovered} across the database")
+        st.write(f"Failed runs in the last 24 hours: {health['failed']}")
+        st.write(f"Readings recovered after downtime: {health['recovered']} across the database")
         hours = sorted(parse(row["hour_end_utc"]) for row in readings)
-        longest = max((int((b - a) // HOUR) - 1 for a, b in zip(hours, hours[1:])), default=0)
+        longest = max((int((q - p) // HOUR) - 1 for p, q in zip(hours, hours[1:])), default=0)
         st.write(f"Largest gap between recent stored readings: {max(0, longest)} hours")
 
     st.caption("Experimental forecast from one low-cost sensor. Not health guidance. "
