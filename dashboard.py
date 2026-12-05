@@ -2,7 +2,7 @@
 
 Reads air_quality.db (never writes). Layout:
   1. Latest collected reading and the newest forecast, with how it was made.
-  2. Chart: measured line plus every recent forecast drawn at its target hour.
+  2. Chart: recent measurements and paired forecasts plotted at their target hours.
   3. Scoreboard and a forecast table: made at, target hour, prediction, actual, error, status.
   4. Pipeline health: how many hours actually had a run and a forecast.
 """

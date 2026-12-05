@@ -1,13 +1,12 @@
-"""Check that the SAVED Ridge model was trained on the same features the current
-code builds (train/serve parity).
+r"""Compare the saved Ridge model's feature statistics with the current code.
 
-How: the model's StandardScaler remembers the mean and spread of every feature
-column it saw in training. We rebuild the training set from air_quality.db with
-the current build_features() and compare. A different feature order, lag, or hour
-definition (for example UTC instead of Pakistan time) shifts these numbers.
+This script rebuilds the training inputs from the original air_quality.db,
+then compares each feature's mean and standard deviation with the values
+stored in the model's scaler. I used it after moving feature creation
+into a function shared by training and live forecasting.
 
 Run from the project folder:
-    .venv\\Scripts\\python.exe check_model_parity.py
+    .venv\Scripts\python.exe check_model_parity.py
 """
 import argparse
 import sqlite3
@@ -78,9 +77,10 @@ def main():
     print(f"{'PASS' if lag_ok else 'FAIL'} | the three reading columns match")
     print(f"{'PASS' if trig_ok else 'FAIL'} | the hour-of-day columns match")
     if not (count_ok and lag_ok and trig_ok):
-        print("\nA FAIL means the saved model may have been trained on different "
-              "features than the live code builds. Do not trust live Ridge forecasts "
-              "until this is explained.")
+        print(
+            "\nThe rebuilt feature statistics or training example count did not "
+            "match. Check that you used the original training data and split."
+        )
         sys.exit(1)
 
 

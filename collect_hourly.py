@@ -3,8 +3,8 @@
 Normal run  : python .\\collect_hourly.py
 Backfill    : python .\\collect_hourly.py --backfill     (90 complete UTC days)
 
-- A normal run starts from the newest stored hour minus a 6-hour overlap, so a
-  sleeping computer or an outage is recovered automatically on the next run.
+- A normal run starts six hours before the newest stored reading so it can
+  pick up late or revised readings and catch up after downtime.
 - Every run is written to the collector_runs table (ok, failed or running).
 - Rows get a source label: backfill, live, or recovered (first seen more than
   3 hours after the hour ended).
