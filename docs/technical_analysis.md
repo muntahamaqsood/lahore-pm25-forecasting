@@ -15,7 +15,7 @@ I compared ARC and Barki in Lahore. I wanted enough hourly history to train and 
 | ARC coverage in the last 14 days of that API check | 336 of 336 hours (100%) |
 | Longest gap in that API check | 26 hours |
 
-I checked the readings in SQLite separately. The 90-day window ending at the newest stored hour contained 2,065 of 2,160 hours (95.6%), with a longest gap of 26 hours. That check used a different end time from the API check.
+I also checked the readings stored in SQLite. From 20 August 2026 at 21:00 UTC through 18 November 2026 at 20:00 UTC, the database contained 2,065 of 2,160 expected hourly readings (95.6% coverage). The longest gap was 26 hours. The SQLite window ended at a different hour from the API check above, which reported 95.5% coverage.
 
 ## Collecting readings and catching up
 
@@ -96,9 +96,9 @@ Persistence was closer on both hours. Two matched hours are enough to show how s
 
 ## Dashboard and limitations
 
-I put the latest measurement and the upcoming forecasts at the top of the dashboard. The chart breaks the measured line when an hour is missing. Below it, the scoring section shows an earlier hour with an actual reading and the error for each forecast. The collector panel shows when collection last succeeded and whether recent readings have gaps. The dashboard reads SQLite in read-only mode.
+I put the latest measurement and the upcoming forecasts at the top of the dashboard. The chart breaks the measured line when an hour is missing. Below the chart, I show each model’s average error and a table of recent forecast pairs with their actual readings and errors once scored. The collector panel shows when collection last succeeded and whether recent readings have gaps. The dashboard reads SQLite in read-only mode.
 
-In one database snapshot, PM2.5 readings averaged 70.3 µg/m³ in the earlier period and 188.8 µg/m³ in the later period. The highest readings were 318.6 and 432.1 µg/m³, respectively. The later period includes hours from the historical test and newer readings. Ridge predicted too low in both early live examples. I’d need more scored forecasts to see whether that pattern holds.
+In one database snapshot, PM2.5 averaged 70.3 µg/m³ through the training cutoff on 1 November 2026 at 13:00 UTC and 188.8 µg/m³ after it. The highest readings were 318.6 and 432.1 µg/m³, respectively. The later period includes hours from the historical test and newer readings. Ridge predicted too low in both early live examples. I’d need more scored forecasts to see whether that pattern holds.
 
 The project covers one low-cost sensor in Lahore. Forecast lead time depends on when the sensor's reading becomes available and when the collector picks it up. If my PC is off, a later run can recover available measurements. Any forecasts missed during that time stay missing. This is an experimental dashboard and should not guide health decisions.
 

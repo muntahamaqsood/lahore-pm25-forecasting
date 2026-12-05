@@ -1,9 +1,9 @@
-"""Show the latest persistence vs Ridge forecast pairs (read-only), in Pakistan time.
+"""Show the latest persistence and Ridge forecast pairs in Pakistan time.
 
-Run from the project folder:   python show_results.py
+Run from the project folder: python show_results.py
 
-A pair = the same input hour and the same target hour. (Issue timestamps are shown
-but not used to match, because two models issued in one run may differ by seconds.)
+A pair shares the same sensor, input hour, target hour, and issue time.
+This script reads the database without changing it.
 """
 import sqlite3
 import sys
@@ -27,6 +27,12 @@ def main():
     if not DATABASE.is_file():
         sys.exit("air_quality.db is missing.")
     with closing(sqlite3.connect(DATABASE.as_uri() + "?mode=ro", uri=True)) as db:
+        if not db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'forecasts'"
+        ).fetchone():
+            print("No forecasts have been saved yet. Run run_live.cmd again after a fresh reading arrives.")
+            return
+
         pairs = db.execute("""
             SELECT p.target_hour_utc, p.issued_at_utc, r.issued_at_utc,
                    p.predicted_pm25, r.predicted_pm25, p.actual_pm25, r.actual_pm25

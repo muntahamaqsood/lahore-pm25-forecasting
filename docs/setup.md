@@ -65,10 +65,10 @@ Press **Ctrl+C** in the dashboard terminal to stop it.
 ## 4. Run the tests
 
 ```cmd
-.venv\Scripts\python.exe -m unittest -v test_pipeline test_collector_extra
+.venv\Scripts\python.exe -m unittest discover -v
 ```
 
-The eight tests use temporary SQLite databases and simulated inputs. They run without an API key or your live database.
+With Streamlit installed in Step 3, this command runs all nine tests, including the dashboard scoreboard test. The tests use temporary SQLite databases and simulated readings, so you can run them without an OpenAQ API key.
 
 **Optional developer check.** I used `check_model_parity.py` to check whether the saved Ridge model's training feature statistics match those rebuilt by the current code. This check uses the original training database snapshot. A fresh backfill can contain different hours or revised values, so it may give different results. You can skip this check when setting up the live demo.
 

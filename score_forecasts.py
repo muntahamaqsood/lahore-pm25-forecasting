@@ -4,7 +4,7 @@ Run from the project folder:   python .\\score_forecasts.py
 
 Fills actual_pm25 and scored_at_utc (once; the actual is then frozen) and prints
 the mean absolute error per model. Forecasts still waiting for their reading, and
-those overdue by more than 3 hours (unscorable), are counted separately so gaps
+those overdue by more than 3 hours (Overdue), are counted separately so gaps
 stay visible.
 """
 import sqlite3
@@ -27,7 +27,8 @@ def main():
         if not db.execute(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'forecasts'"
         ).fetchone():
-            sys.exit("No forecasts yet. Run forecast_baseline.py first.")
+            print("No forecasts have been saved yet. Run run_live.cmd again after a fresh reading arrives.")
+            return
 
         newly = db.execute("""
             UPDATE forecasts
@@ -63,7 +64,7 @@ def main():
             "AND p.actual_pm25 = m.actual_pm25 GROUP BY m.model").fetchall()
 
     print(f"Newly scored this run: {newly}")
-    print(f"Waiting for the target reading: {waiting} | Unscorable (overdue > 3 h): {missing}")
+    print(f"Waiting for the target reading: {waiting} | Overdue (overdue > 3 h): {missing}")
     if not results:
         print("No scored forecasts yet.")
     else:

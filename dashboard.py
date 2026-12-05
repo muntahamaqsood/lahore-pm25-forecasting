@@ -52,6 +52,7 @@ PAIR_JOIN = """
       ON p.sensor_id = r.sensor_id
      AND p.target_hour_utc = r.target_hour_utc
      AND p.input_hour_utc = r.input_hour_utc
+     AND p.issued_at_utc = r.issued_at_utc
     WHERE p.sensor_id = ? AND p.model = 'persistence' AND r.model = 'ridge_v1'
 """
 

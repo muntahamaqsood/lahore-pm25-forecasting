@@ -38,7 +38,7 @@ Both methods target the hour ending three hours after the latest input reading. 
 | The first report compared models scored on different hours. | I added a paired comparison so both forecasts are checked against the same actual reading for the same target hour. |
 | Training and live forecasting needed to build the model inputs the same way. | I moved that logic into one function that both scripts use. |
 
-Eight automated tests passed on my Windows setup. They cover cases such as duplicate prevention, API errors, backfill boundaries, stale inputs, and paired scoring.
+All nine automated tests passed on my Windows setup. They cover duplicate prevention, API failures, backfill boundaries, stale readings, paired scoring, and the dashboard’s error display.
 
 ## What I found
 
