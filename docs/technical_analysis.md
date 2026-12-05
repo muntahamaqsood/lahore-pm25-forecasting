@@ -92,13 +92,13 @@ This snapshot shows the first two matched hours I documented on **20 November 20
 | 8:00 a.m. | 348.30 | 56.40 | 109.25 |
 | **MAE across these two hours** | | **36.05** | **75.46** |
 
-Persistence was closer on both hours. Two matched hours are enough to show how scoring works, and I’d need more to judge how the models perform across different conditions.
+In a later snapshot, I compared **23 matched forecast pairs**. Persistence had a mean absolute error of **48.17 µg/m³**, compared with **59.19 µg/m³** for Ridge. This sample is too small to tell whether the difference holds across different conditions.
 
 ## Dashboard and limitations
 
 I put the latest measurement and the upcoming forecasts at the top of the dashboard. The chart breaks the measured line when an hour is missing. Below the chart, I show each model’s average error and a table of recent forecast pairs with their actual readings and errors once scored. The collector panel shows when collection last succeeded and whether recent readings have gaps. The dashboard reads SQLite in read-only mode.
 
-In one database snapshot, PM2.5 averaged 70.3 µg/m³ through the training cutoff on 1 November 2026 at 13:00 UTC and 188.8 µg/m³ after it. The highest readings were 318.6 and 432.1 µg/m³, respectively. The later period includes hours from the historical test and newer readings. Ridge predicted too low in both early live examples. I’d need more scored forecasts to see whether that pattern holds.
+In one database snapshot, PM2.5 averaged 70.3 µg/m³ through the training cutoff on 1 November 2026 at 13:00 UTC and 188.8 µg/m³ after it. The highest readings were 318.6 and 432.1 µg/m³, respectively. The later period includes hours from the historical test and newer readings. Ridge predicted too low in both early live examples.
 
 The project covers one low-cost sensor in Lahore. Forecast lead time depends on when the sensor's reading becomes available and when the collector picks it up. If my PC is off, a later run can recover available measurements. Any forecasts missed during that time stay missing. This is an experimental dashboard and should not guide health decisions.
 

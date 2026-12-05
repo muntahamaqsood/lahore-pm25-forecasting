@@ -38,21 +38,21 @@ Both methods target the hour ending three hours after the latest input reading. 
 | The first report compared models scored on different hours. | I added a paired comparison so both forecasts are checked against the same actual reading for the same target hour. |
 | Training and live forecasting needed to build the model inputs the same way. | I moved that logic into one function that both scripts use. |
 
-All nine automated tests passed on my Windows setup. They cover duplicate prevention, API failures, backfill boundaries, stale readings, paired scoring, and the dashboard’s error display.
+All nine automated tests passed on my Windows setup. They cover duplicate prevention, API failures, backfill boundaries, stale readings, paired scoring, and the average errors shown on the dashboard.
 
 ## What I found
 
 ### Historical test
 
-On **402 held-out examples**, Ridge had a mean absolute error of **45.48 µg/m³**, compared with **47.53 µg/m³** for persistence. The 95% block-bootstrap interval for the Ridge-to-persistence error ratio was **0.898–1.011**. The interval includes 1.0, so this test didn’t establish that Ridge reliably improves on the baseline
+On **402 held-out examples**, Ridge had a mean absolute error of **45.48 µg/m³**, compared with **47.53 µg/m³** for persistence. The 95% block-bootstrap interval for the Ridge-to-persistence error ratio was **0.898–1.011**. The interval includes 1.0, so this test didn’t establish that Ridge reliably improves on the baseline.
 
 ### Live results
 
-In the example below, both forecasts targeted the hour ending at **8:00 a.m. Pakistan time on 20 November 2026**. The sensor recorded **348.3 µg/m³**. Ridge was off by **109.3 µg/m³**, and persistence was off by **56.4 µg/m³**.
+In a later snapshot of **23 matched forecast pairs**, persistence had a mean absolute error of **48.17 µg/m³**, compared with **59.19 µg/m³** for Ridge. This is an early live comparison.
 
-Persistence was closer on both scored hours in this early snapshot. Its mean absolute error was **36.05 µg/m³**, compared with **75.46 µg/m³** for Ridge. Two matched hours show how the scoring works. I’d need more to judge live accuracy.
+The screenshot below shows an earlier example from **20 November 2026**. Both forecasts targeted the hour ending at **8:00 a.m. Pakistan time**. The sensor recorded **348.3 µg/m³**. Persistence was off by **56.4 µg/m³**, and Ridge was off by **109.3 µg/m³**.
 
-![Dashboard showing the actual reading, both forecast errors, and collector status](docs/images/dashboard-scoring.png)
+![Earlier dashboard capture showing one scored forecast pair and the collector status](docs/images/dashboard-scoring.png)
 
 This is an experimental forecast for one low-cost sensor. The readings are useful for exploring the pipeline and should not guide health decisions.
 
