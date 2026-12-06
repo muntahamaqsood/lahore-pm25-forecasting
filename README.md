@@ -4,6 +4,8 @@ Lahore’s smog is one reason I wanted to build this project. I wanted to see wh
 
 In my Retail Intelligence project, I worked with a fixed dataset. Here, I built a pipeline that fetches hourly PM2.5 readings for ARC, Lahore, from OpenAQ on a schedule. It makes predictions from the latest available readings and checks earlier predictions when the actual readings arrive. That meant learning to handle late data and catch up after missed runs.
 
+**[Watch the project demo](https://drive.google.com/file/d/1fiTheotP8SihpN32dSvwKb_6NsnrIsn4/view?usp=sharing)**
+
 ![Lahore dashboard showing the latest measurement, two upcoming forecasts, and recent readings](docs/images/dashboard-overview.png)
 
 ## Why I picked this sensor
